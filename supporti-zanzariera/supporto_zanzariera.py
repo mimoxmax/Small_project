@@ -3,9 +3,11 @@ Supporto smontabile per zanzariera a telaio fisso (profilo Sangiorgio Linea B)
 montata in luce nel vano murale, lato esterno.
 
 Tre pezzi stampati per ogni punto di fissaggio:
-  base      si avvita alla spalletta, dietro il telaio, e fa da battuta
-  piastrina va davanti al telaio, due gambe entrano nel gioco telaio/muro
-  pomello   riceve la testa esagonale della vite M4
+  base    si avvita alla spalletta dietro il telaio e fa da battuta; una lingua
+          passa nel gioco telaio/muro e sporge davanti al telaio
+  fermo   blocchetto che si appoggia alla lingua, davanti al telaio
+  pomello stringe il fermo sulla lingua; il suo asse e' perpendicolare al muro,
+          quindi gira libero dentro il vano
 
 Uso:
     pip install cadquery
@@ -31,8 +33,9 @@ TELAIO_SP = 10.0         # spessore (profondita')
 GIOCO = 6.0              # gioco tra telaio e spalletta, per lato
 TOLL = 0.3               # tolleranza di stampa sugli accoppiamenti
 
-# Vite del pomello (M4 testa esagonale) e dado
+# Vite del pomello (M4 x 20 testa esagonale) e dado
 VITE_D = 4.0
+VITE_L = 20.0
 VITE_FORO = 4.5
 DADO_CHIAVE = 7.0        # M4: chiave 7
 DADO_H = 3.2
@@ -47,16 +50,18 @@ MURO_FONDO = 6.0         # materiale sotto la testa
 
 # Base
 BASE_PRESA = 14.0        # quanto la battuta copre la faccia del telaio
-BASE_PROF = 24.0         # ingombro in profondita' (Y)
+BASE_PROF = 22.0         # ingombro in profondita' dietro il telaio (Y)
 BASE_H = 40.0            # altezza (Z)
-Z_POMELLO = 10.0         # quota vite pomello
-Z_MURO = 28.0            # quota vite a muro
-DADO_DIST = 4.5          # materiale tra battuta e dado
 
-# Piastrina
-PIASTRA_SP = 4.0
-PIASTRA_H = 20.0
-PIASTRA_PRESA = 12.0     # quanto preme sulla faccia a vista del telaio
+# Lingua (parte della base che passa nel gioco e sporge davanti al telaio)
+LINGUA_H = 24.0
+LINGUA_SPORG = 24.0      # sporgenza davanti alla faccia a vista del telaio
+POMELLO_DIST = 12.0      # asse pomello dalla faccia a vista del telaio
+
+# Fermo
+FERMO_H = 30.0
+FERMO_ASOLA = 4.0        # corsa del fermo verso il telaio
+FERMO_LABBRO_X = 3.2     # quanto i labbri scendono ai lati della lingua
 
 # Pomello
 POMELLO_D = 20.0
@@ -65,104 +70,97 @@ POMELLO_LOBI = 6
 
 # ---------------------------------------------------------------- derivati
 BASE_X = GIOCO + BASE_PRESA
-# asse vite pomello: dado con un piatto a filo muro
-X_VITE = DADO_CHIAVE / 2 + TOLL / 2 + 0.1
-GIOCO_MIN = X_VITE + VITE_D / 2 + 0.2
+ZC = BASE_H / 2                              # quota comune di vite a muro e pomello
+Y_MURO = -BASE_PROF / 2 - 1                  # asse vite a muro
+Y_POMELLO = TELAIO_SP + POMELLO_DIST         # asse pomello
+LINGUA_X = GIOCO - TOLL                      # spessore della lingua
+LINGUA_Y = TELAIO_SP + LINGUA_SPORG          # fin dove arriva la lingua
+POMELLO_FONDO = POMELLO_H - (TESTA_H + 0.6)  # materiale sotto la testa della vite
+# spessore del fermo calcolato perche' la vite arrivi a 0,3 mm dal muro
+FERMO_SP = VITE_L + 0.3 - POMELLO_FONDO - LINGUA_X
+GIOCO_MIN = DADO_H + TOLL + 2.0 + TOLL
 
-assert GIOCO >= GIOCO_MIN, (
-    f"Gioco {GIOCO} mm troppo piccolo per questa vite: minimo {GIOCO_MIN:.1f} mm. "
-    "Aumenta GIOCO oppure passa a M3 (VITE_D=3, VITE_FORO=3.4, DADO_CHIAVE=5.5, DADO_H=2.4)."
-)
+assert GIOCO >= GIOCO_MIN, f"Gioco {GIOCO} mm troppo piccolo: minimo {GIOCO_MIN:.1f} mm."
+assert FERMO_SP >= 6, "Fermo troppo sottile: usa una vite piu' lunga (VITE_L)."
+assert POMELLO_DIST - POMELLO_D / 2 >= 1.5, "Il pomello toccherebbe il telaio."
 
 
-def _esagono_piatti_x(chiave: float):
-    """Vertici di un esagono con due piatti perpendicolari all'asse X locale."""
+def _esagono(chiave: float):
     r = chiave / 2 / math.cos(math.radians(30))
-    return [(r * math.cos(math.radians(a)), r * math.sin(math.radians(a))) for a in range(30, 390, 60)]
+    return [(r * math.cos(math.radians(a)), r * math.sin(math.radians(a))) for a in range(0, 360, 60)]
 
 
 def base() -> cq.Workplane:
-    """Blocchetto a muro con battuta, sede dado e asola per la vite a muro."""
+    """Blocchetto a muro con battuta, asola per la vite a muro e lingua con sede dado."""
     b = cq.Workplane("XY").box(BASE_X, BASE_PROF, BASE_H, centered=False).translate(
         (0, -BASE_PROF, 0)
     )
+    b = b.edges("|Z and >X").chamfer(1.0)
 
-    # foro vite pomello, lungo Y
-    foro = (
-        cq.Workplane("XZ")
-        .center(X_VITE, Z_POMELLO)
-        .circle(VITE_FORO / 2)
-        .extrude(BASE_PROF - 2)          # XZ estrude verso -Y
+    lingua = (
+        cq.Workplane("XY")
+        .box(LINGUA_X, LINGUA_Y, LINGUA_H, centered=False)
+        .translate((0, 0, ZC - LINGUA_H / 2))
+        .edges("|X and >Y")
+        .chamfer(2.0)
     )
-    b = b.cut(foro)
-
-    # sede dado, aperta sulla faccia a muro (il dado si infila prima di montare)
-    ch = DADO_CHIAVE + TOLL
-    sede = (
-        cq.Workplane("XZ")
-        .center(X_VITE, Z_POMELLO)
-        .polyline(_esagono_piatti_x(ch)).close()   # un piatto parallelo al muro
-        .extrude(DADO_H + TOLL)
-    )
-    imbocco = (
-        cq.Workplane("XZ")
-        .center(X_VITE / 2 - 0.5, Z_POMELLO)
-        .rect(X_VITE + 1, ch / 0.866025)
-        .extrude(DADO_H + TOLL)
-    )
-    b = b.cut(sede.union(imbocco).translate((0, -DADO_DIST, 0)))
+    b = b.union(lingua)
 
     # asola vite a muro (lungo X, regolabile in Y)
-    y_c = -BASE_PROF / 2 - 1
     asola = (
         cq.Workplane("YZ")
-        .center(y_c, Z_MURO)
+        .center(Y_MURO, ZC)
         .slot2D(MURO_FORO + MURO_ASOLA, MURO_FORO, 0)
         .extrude(BASE_X)
     )
     sede_testa = (
         cq.Workplane("YZ")
         .workplane(offset=MURO_FONDO)
-        .center(y_c, Z_MURO)
+        .center(Y_MURO, ZC)
         .slot2D(MURO_SEDE + MURO_ASOLA, MURO_SEDE, 0)
         .extrude(BASE_X - MURO_FONDO)
     )
     b = b.cut(asola).cut(sede_testa)
 
-    # smussi sugli spigoli verticali lontani dal muro
-    b = b.edges("|Z and >X").chamfer(1.0)
-    return b
+    # foro vite pomello e sede dado sulla faccia a muro della lingua
+    foro = cq.Workplane("YZ").center(Y_POMELLO, ZC).circle(VITE_FORO / 2).extrude(LINGUA_X)
+    sede_dado = (
+        cq.Workplane("YZ")
+        .center(Y_POMELLO, ZC)
+        .polyline(_esagono(DADO_CHIAVE + TOLL))
+        .close()
+        .extrude(DADO_H + TOLL)
+    )
+    return b.cut(foro).cut(sede_dado)
 
 
-def piastrina() -> cq.Workplane:
-    """Piastrina frontale con due gambe che entrano nel gioco e toccano la base."""
-    x0 = 0.4
-    larg = GIOCO + PIASTRA_PRESA - x0
-    p = (
+def fermo(avanzamento: float = 0.0) -> cq.Workplane:
+    """Blocchetto frontale. Scorre sulla lingua, guidato da due labbri, fino a toccare il telaio."""
+    lung = LINGUA_SPORG                      # da Y=TELAIO_SP a Y=LINGUA_Y
+    f = (
         cq.Workplane("XY")
-        .box(larg, PIASTRA_SP, PIASTRA_H, centered=False)
-        .translate((x0, TELAIO_SP, 0))
+        .box(FERMO_SP, lung, FERMO_H, centered=False)
+        .translate((LINGUA_X, TELAIO_SP, ZC - FERMO_H / 2))
     )
-    # gambe: poco piu' corte dello spessore del telaio, cosi' il serraggio preme sul profilo
-    gamba_l = TELAIO_SP - 0.4
-    gamba_x = GIOCO - x0 - TOLL
-    gamba_z = PIASTRA_H / 2 - VITE_FORO / 2 - 1.5
-    for z in (0, PIASTRA_H - gamba_z):
-        g = (
+    f = f.edges("|Z and >X").chamfer(1.0)
+
+    labbro_z = (FERMO_H - LINGUA_H) / 2 - TOLL
+    for z in (ZC - FERMO_H / 2, ZC + FERMO_H / 2 - labbro_z):
+        labbro = (
             cq.Workplane("XY")
-            .box(gamba_x, gamba_l, gamba_z, centered=False)
-            .translate((x0, TELAIO_SP - gamba_l, z))
+            .box(FERMO_LABBRO_X, lung - 0.5, labbro_z, centered=False)
+            .translate((LINGUA_X - FERMO_LABBRO_X, TELAIO_SP + 0.5, z))
         )
-        p = p.union(g)
-    foro = (
-        cq.Workplane("XZ")
-        .workplane(offset=-(TELAIO_SP + PIASTRA_SP))
-        .center(X_VITE, PIASTRA_H / 2)
-        .circle(VITE_FORO / 2)
-        .extrude(PIASTRA_SP)
+        f = f.union(labbro)
+
+    asola = (
+        cq.Workplane("YZ")
+        .workplane(offset=LINGUA_X)
+        .center(Y_POMELLO, ZC)
+        .slot2D(VITE_FORO + FERMO_ASOLA, VITE_FORO, 0)
+        .extrude(FERMO_SP)
     )
-    p = p.cut(foro)
-    return p.translate((0, 0, Z_POMELLO - PIASTRA_H / 2))
+    return f.cut(asola).translate((0, avanzamento, 0))
 
 
 def pomello() -> cq.Workplane:
@@ -179,37 +177,76 @@ def pomello() -> cq.Workplane:
     k = k.cut(cq.Workplane("XY").circle(VITE_FORO / 2).extrude(POMELLO_H))
     sede = (
         cq.Workplane("XY")
-        .workplane(offset=POMELLO_H - (TESTA_H + 0.4))
-        .polygon(6, (TESTA_CHIAVE + 0.2) / 0.866025)
-        .extrude(TESTA_H + 0.4)
+        .workplane(offset=POMELLO_FONDO)
+        .polyline(_esagono(TESTA_CHIAVE + 0.2))
+        .close()
+        .extrude(POMELLO_H - POMELLO_FONDO)
     )
     return k.cut(sede)
 
 
-def telaio_di_prova(lunghezza: float = 60.0) -> cq.Workplane:
-    """Spezzone di profilo, solo per i controlli e l'anteprima."""
-    return (
-        cq.Workplane("XY")
-        .box(TELAIO_L, TELAIO_SP, lunghezza, centered=False)
-        .translate((GIOCO, 0, Z_POMELLO - lunghezza / 2 + 8))
-    )
-
-
-def vite_di_prova(lunghezza: float = 30.0) -> cq.Workplane:
-    """Gambo della vite M4, solo per i controlli."""
-    y_testa = TELAIO_SP + PIASTRA_SP + (POMELLO_H - TESTA_H - 0.4)
-    return (
-        cq.Workplane("XZ")
-        .workplane(offset=-y_testa)
-        .center(X_VITE, Z_POMELLO)
-        .circle(VITE_D / 2)
-        .extrude(lunghezza)
-    )
+# ------------------------------------------------- pezzi di contorno (controlli e disegni)
+X_POMELLO = LINGUA_X + FERMO_SP              # faccia del fermo su cui appoggia il pomello
 
 
 def pomello_montato() -> cq.Workplane:
-    k = pomello().rotate((0, 0, 0), (1, 0, 0), -90)   # asse Z -> asse Y, testa verso l'esterno
-    return k.translate((X_VITE, TELAIO_SP + PIASTRA_SP, Z_POMELLO))
+    k = pomello().rotate((0, 0, 0), (0, 1, 0), 90)    # asse Z -> asse X
+    return k.translate((X_POMELLO, Y_POMELLO, ZC))
+
+
+def vite_pomello() -> cq.Workplane:
+    x_testa = X_POMELLO + POMELLO_FONDO
+    gambo = (
+        cq.Workplane("YZ").workplane(offset=x_testa - VITE_L)
+        .center(Y_POMELLO, ZC).circle(VITE_D / 2).extrude(VITE_L)
+    )
+    testa = (
+        cq.Workplane("YZ").workplane(offset=x_testa)
+        .center(Y_POMELLO, ZC).polyline(_esagono(TESTA_CHIAVE)).close().extrude(TESTA_H)
+    )
+    return gambo.union(testa)
+
+
+def dado() -> cq.Workplane:
+    return (
+        cq.Workplane("YZ").workplane(offset=0.1)
+        .center(Y_POMELLO, ZC).polyline(_esagono(DADO_CHIAVE)).close().extrude(DADO_H)
+        .cut(cq.Workplane("YZ").center(Y_POMELLO, ZC).circle(VITE_D / 2).extrude(DADO_H + 1))
+    )
+
+
+def vite_muro(lunghezza: float = 40.0) -> cq.Workplane:
+    rondella = (
+        cq.Workplane("YZ").workplane(offset=MURO_FONDO).center(Y_MURO, ZC).circle(5.0).extrude(1.0)
+    )
+    testa = (
+        cq.Workplane("YZ").workplane(offset=MURO_FONDO + 1).center(Y_MURO, ZC).circle(4.0).extrude(3.0)
+        .faces(">X").edges().fillet(1.2)
+    )
+    gambo = (
+        cq.Workplane("YZ").workplane(offset=MURO_FONDO + 1 - lunghezza)
+        .center(Y_MURO, ZC).circle(2.2).extrude(lunghezza)
+    )
+    return rondella.union(testa).union(gambo)
+
+
+def tassello() -> cq.Workplane:
+    return cq.Workplane("YZ").workplane(offset=-30).center(Y_MURO, ZC).circle(3.0).extrude(30)
+
+
+def telaio(z0: float = -35.0, z1: float = 75.0) -> cq.Workplane:
+    return (
+        cq.Workplane("XY").box(TELAIO_L, TELAIO_SP, z1 - z0, centered=False)
+        .translate((GIOCO, 0, z0))
+    )
+
+
+def muro(z0: float = -35.0, z1: float = 75.0, forato: bool = True) -> cq.Workplane:
+    """Spezzone di spalletta: l'intonaco e' la faccia X=0, la facciata e' la faccia a Y massimo."""
+    m = cq.Workplane("XY").box(45, 150, z1 - z0, centered=False).translate((-45, -80, z0))
+    if forato:
+        m = m.cut(cq.Workplane("YZ").workplane(offset=-32).center(Y_MURO, ZC).circle(3.0).extrude(32))
+    return m
 
 
 def volume_comune(a: cq.Workplane, b: cq.Workplane) -> float:
@@ -223,43 +260,61 @@ def main() -> None:
     out = Path(__file__).parent / "export"
     out.mkdir(exist_ok=True)
 
-    pezzi = {"base": base(), "piastrina": piastrina(), "pomello": pomello()}
+    pezzi = {"base": base(), "fermo": fermo(), "pomello": pomello()}
     for nome, pezzo in pezzi.items():
         cq.exporters.export(pezzo, str(out / f"{nome}.stl"), tolerance=0.02, angularTolerance=0.1)
         cq.exporters.export(pezzo, str(out / f"{nome}.step"))
         bb = pezzo.val().BoundingBox()
-        print(f"{nome:10s} {bb.xlen:5.1f} x {bb.ylen:5.1f} x {bb.zlen:5.1f} mm   "
+        print(f"{nome:8s} {bb.xlen:5.1f} x {bb.ylen:5.1f} x {bb.zlen:5.1f} mm   "
               f"volume {pezzo.val().Volume() / 1000:5.2f} cm3")
 
-    # controlli di interferenza in posizione di montaggio
-    telaio, vite = telaio_di_prova(), vite_di_prova()
+    # controlli di interferenza in posizione di montaggio, muro compreso
+    tel, mur, vite, pom, dad, vm = telaio(), muro(forato=False), vite_pomello(), pomello_montato(), dado(), vite_muro()
+    corsa = (                                   # volume spazzato dal telaio quando lo sfili verso l'esterno
+        cq.Workplane("XY").box(TELAIO_L, 120, 110, centered=False).translate((GIOCO, 0, -35))
+    )
     controlli = {
-        "base / telaio": volume_comune(pezzi["base"], telaio),
-        "piastrina / telaio": volume_comune(pezzi["piastrina"], telaio),
-        "piastrina / base": volume_comune(pezzi["piastrina"], pezzi["base"]),
-        "vite / telaio": volume_comune(vite, telaio),
-        "vite / base": volume_comune(vite, pezzi["base"]),
-        "vite / piastrina": volume_comune(vite, pezzi["piastrina"]),
-        "pomello / piastrina": volume_comune(pomello_montato(), pezzi["piastrina"]),
+        "base / telaio": (pezzi["base"], tel),
+        "base / muro": (pezzi["base"], mur),
+        "base / corsa del telaio": (pezzi["base"], corsa),
+        "fermo / telaio": (pezzi["fermo"], tel),
+        "fermo / base": (pezzi["fermo"], pezzi["base"]),
+        "fermo / muro": (pezzi["fermo"], mur),
+        "pomello / muro": (pom, mur),
+        "pomello / telaio": (pom, tel),
+        "pomello / fermo": (pom, pezzi["fermo"]),
+        "vite pomello / muro": (vite, mur),
+        "vite pomello / base": (vite, pezzi["base"]),
+        "vite pomello / fermo": (vite, pezzi["fermo"]),
+        "vite pomello / telaio": (vite, tel),
+        "dado / base": (dad, pezzi["base"]),
+        "dado / muro": (dad, mur),
+        "vite a muro / base": (vm, pezzi["base"]),
+        "vite a muro / telaio": (vm, tel),
     }
     print("\nInterferenze (mm3, devono essere 0):")
-    for nome, v in controlli.items():
-        print(f"  {nome:22s} {v:8.3f}  {'OK' if v < 1e-3 else 'INTERFERENZA'}")
+    errori = 0
+    for nome, (a, b) in controlli.items():
+        v = volume_comune(a, b)
+        errori += v >= 1e-3
+        print(f"  {nome:26s} {v:8.3f}  {'OK' if v < 1e-3 else 'INTERFERENZA'}")
 
-    y_testa = TELAIO_SP + PIASTRA_SP + (POMELLO_H - TESTA_H - 0.4)
-    y_dado = DADO_DIST + DADO_H + TOLL
-    print(f"\nGioco minimo ammesso con questa vite: {GIOCO_MIN:.1f} mm (impostato {GIOCO})")
-    print(f"Lunghezza vite: minimo {y_testa + y_dado:.1f} mm sotto testa, "
-          f"massimo {y_testa + BASE_PROF - 2:.1f} mm")
+    print(f"\nGioco minimo ammesso: {GIOCO_MIN:.1f} mm (impostato {GIOCO})")
+    print(f"Spessore fermo: {FERMO_SP:.1f} mm, calcolato per vite M{VITE_D:.0f} x {VITE_L:.0f}")
+    print(f"Ingombro in profondita': {BASE_PROF:.0f} mm dietro il telaio, "
+          f"{LINGUA_SPORG:.0f} mm davanti, totale {BASE_PROF + TELAIO_SP + LINGUA_SPORG:.0f} mm")
+    print(f"Sporgenza massima dal muro: {X_POMELLO + POMELLO_H:.1f} mm")
 
     assieme = (
         cq.Assembly()
         .add(pezzi["base"], name="base", color=cq.Color(0.20, 0.45, 0.70))
-        .add(pezzi["piastrina"], name="piastrina", color=cq.Color(0.90, 0.55, 0.15))
-        .add(pomello_montato(), name="pomello", color=cq.Color(0.25, 0.25, 0.25))
-        .add(telaio, name="telaio", color=cq.Color(0.85, 0.85, 0.85))
+        .add(pezzi["fermo"], name="fermo", color=cq.Color(0.90, 0.55, 0.15))
+        .add(pom, name="pomello", color=cq.Color(0.25, 0.25, 0.25))
+        .add(tel, name="telaio", color=cq.Color(0.85, 0.85, 0.85))
     )
     assieme.export(str(out / "assieme.step"))
+    if errori:
+        raise SystemExit(f"{errori} interferenze: il modello va corretto.")
 
 
 if __name__ == "__main__":

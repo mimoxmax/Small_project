@@ -1,0 +1,89 @@
+<!doctype html><meta charset="utf-8">
+<style>
+  html,body{margin:0;background:#fff}
+  #quadro{position:relative;width:1200px;height:720px;overflow:hidden;background:#fff}
+  canvas{position:absolute;left:0;top:0}
+  svg{position:absolute;left:0;top:0;font:600 22px system-ui,Arial,sans-serif}
+  svg text{paint-order:stroke;stroke:#fff;stroke-width:6px;fill:#1c1c1c}
+  svg line{stroke:#1c1c1c;stroke-width:1.6}
+  svg circle{fill:#1c1c1c}
+</style>
+<div id="quadro"><canvas id="c"></canvas><svg id="note" width="1200" height="720"></svg></div>
+<script>
+const W = 1200, H = 720;
+let renderer, geometrie = {};
+function prepara() {
+  renderer = new THREE.WebGLRenderer({ canvas: document.getElementById("c"), antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(2); renderer.setSize(W, H); renderer.setClearColor(0xffffff);
+  for (const [nome, d] of Object.entries(SCENA)) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(d.pos, 3));
+    g.computeVertexNormals();
+    geometrie[nome] = g;
+  }
+}
+function freccia(a, b) {
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), dir = B.clone().sub(A), L = dir.length();
+  const mat = new THREE.MeshBasicMaterial({ color: 0xd62020, depthTest: false }), gr = new THREE.Group(), punta = Math.min(7, L * 0.45);
+  const gambo = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, L - punta, 16), mat);
+  gambo.position.y = (L - punta) / 2;
+  const cono = new THREE.Mesh(new THREE.ConeGeometry(3.0, punta, 20), mat);
+  cono.position.y = L - punta / 2;
+  gambo.renderOrder = cono.renderOrder = 10; gr.add(gambo, cono);
+  gr.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  gr.position.copy(A);
+  return gr;
+}
+window.disegna = function (i) {
+  const p = PASSI[i], scena = new THREE.Scene(), box = new THREE.Box3();
+  scena.add(new THREE.AmbientLight(0xffffff, 0.62));
+  for (const [nome, sp] of Object.entries(p.ogg)) {
+    const d = SCENA[nome];
+    const m = new THREE.Mesh(geometrie[nome], new THREE.MeshLambertMaterial({
+      color: d.colore, transparent: d.alpha < 1, opacity: d.alpha, depthWrite: d.alpha >= 1,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    m.position.set(...sp); scena.add(m);
+    if (d.alpha >= 1) {
+      const bordi = new THREE.LineSegments(new THREE.EdgesGeometry(geometrie[nome], 28),
+        new THREE.LineBasicMaterial({ color: 0x1c1c1c }));
+      bordi.position.set(...sp); scena.add(bordi);
+    }
+    if (nome === "rete") {
+      const bb = new THREE.Box3().setFromBufferAttribute(geometrie[nome].attributes.position), pt = [];
+      for (let x = bb.min.x; x <= bb.max.x; x += 2.5) pt.push(x, bb.max.y, bb.min.z, x, bb.max.y, bb.max.z);
+      for (let z = bb.min.z; z <= bb.max.z; z += 2.5) pt.push(bb.min.x, bb.max.y, z, bb.max.x, bb.max.y, z);
+      const gg = new THREE.BufferGeometry(); gg.setAttribute("position", new THREE.Float32BufferAttribute(pt, 3));
+      const griglia = new THREE.LineSegments(gg, new THREE.LineBasicMaterial({ color: 0x8a949c }));
+      griglia.position.set(...sp); scena.add(griglia);
+    }
+    box.expandByObject(m);
+  }
+  for (const f of p.frecce || []) { const g = freccia(f.a, f.b); scena.add(g); box.expandByObject(g); }
+  const centro = box.getCenter(new THREE.Vector3()), dirCam = new THREE.Vector3(...p.cam).normalize();
+  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2000);
+  cam.up.set(0, 0, 1); cam.position.copy(centro).addScaledVector(dirCam, 600); cam.lookAt(centro);
+  cam.updateMatrixWorld();
+  // inquadratura: proietta gli 8 vertici del volume e adatta con margine per le etichette
+  let mx = 0, my = 0; const inv = cam.matrixWorldInverse;
+  for (let k = 0; k < 8; k++) {
+    const v = new THREE.Vector3(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z).applyMatrix4(inv);
+    mx = Math.max(mx, Math.abs(v.x)); my = Math.max(my, Math.abs(v.y));
+  }
+  const mezzo = Math.max(my * 1.12, mx * (H / W) / (p.largo || 0.42));
+  cam.top = mezzo; cam.bottom = -mezzo; cam.right = mezzo * W / H; cam.left = -mezzo * W / H; cam.updateProjectionMatrix();
+  const luce = new THREE.DirectionalLight(0xffffff, 0.55);
+  luce.position.copy(cam.position).add(new THREE.Vector3(-150, 80, 300)); luce.target.position.copy(centro);
+  scena.add(luce, luce.target);
+  renderer.render(scena, cam);
+  const svg = document.getElementById("note"); svg.innerHTML = "";
+  for (const n of p.note || []) {
+    const v = new THREE.Vector3(...n.at).project(cam), x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H;
+    const sin = n.lato === "s", ny = n.y * H / 860, tx = sin ? 325 : 875, righe = n.t.split("\n"), ym = ny + (righe.length - 1) * 13 - 7;
+    svg.insertAdjacentHTML("beforeend",
+      `<line x1="${x}" y1="${y}" x2="${tx + (sin ? 10 : -10)}" y2="${ym}"/><circle cx="${x}" cy="${y}" r="4.5"/>` +
+      `<text text-anchor="${sin ? "end" : "start"}">` +
+      righe.map((r, k) => `<tspan x="${tx}" y="${ny + k * 27}">${r}</tspan>`).join("") + `</text>`);
+  }
+  return p.id;
+};
+</script>
